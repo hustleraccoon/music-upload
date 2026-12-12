@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>뮤직 플레이어 클라우드 업로드</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 16px;background:#12101a;color:#eee}
+h1{font-size:22px}
+input[type=password]{width:100%;padding:12px;border-radius:10px;border:1px solid #444;background:#1e1b2e;color:#eee;box-sizing:border-box}
+#drop{border:2px dashed #6c4cf1;border-radius:16px;padding:48px 16px;text-align:center;margin:20px 0;cursor:pointer}
+#drop.over{background:#241f3d}
+button{background:#6c4cf1;color:#fff;border:0;padding:10px 18px;border-radius:10px;cursor:pointer}
+li{margin:6px 0;word-break:break-all}
+.ok{color:#7ee787}.err{color:#ff7b72}.muted{color:#aaa;font-size:13px}
+</style>
+</head>
+<body>
+<h1>클라우드 음악 업로드</h1>
+<p class="muted">PC에 있는 MP3를 여기로 올리면 휴대폰 앱 클라우드 탭에서 바로 재생돼요.</p>
+<label>개인 토큰</label>
+<input type="password" id="token" placeholder="64자 토큰 붙여넣기">
+<div id="drop">MP3 파일을 여기로 끌어다 놓거나, 눌러서 선택하세요<br><span class="muted">여러 개 한 번에 가능해요</span></div>
+<input type="file" id="files" accept="audio/*,.mp3,.m4a,.flac,.ogg,.wav,.aac,.opus" multiple hidden>
+<ul id="log"></ul>
+<h2 style="font-size:17px">올라간 곡</h2>
+<button id="refresh">목록 새로고침</button>
+<ul id="tracks"></ul>
+<script>
+const WORKER='https://music-player-cloud.raccoonhustle90.workers.dev';
+const tokenEl=document.getElementById('token');
+const hashToken=new URLSearchParams(location.hash.slice(1)).get('t');
+if(hashToken){localStorage.setItem('music_token',hashToken);history.replaceState(null,'',location.pathname)}
+tokenEl.value=localStorage.getItem('music_token')||'';
+tokenEl.onchange=()=>localStorage.setItem('music_token',tokenEl.value.trim());
+const drop=document.getElementById('drop'),filesEl=document.getElementById('files'),log=document.getElementById('log');
+drop.onclick=()=>filesEl.click();
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};
+drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');uploadAll(e.dataTransfer.files)};
+filesEl.onchange=()=>uploadAll(filesEl.files);
+function addLog(text,cls){const li=document.createElement('li');li.textContent=text;if(cls)li.className=cls;log.prepend(li);return li}
+async function uploadAll(fileList){
+  const token=tokenEl.value.trim();
+  if(!token){alert('토큰을 먼저 입력하세요');return}
+  localStorage.setItem('music_token',token);
+  for(const file of fileList){
+    const title=file.name.replace(/\.[^.]+$/,'');
+    const key='owner/'+crypto.randomUUID()+'_'+file.name;
+    const li=addLog('올리는 중: '+file.name);
+    try{
+      const url=WORKER+'/upload?key='+encodeURIComponent(key)+'&title='+encodeURIComponent(title);
+      const res=await fetch(url,{method:'POST',headers:{'X-Auth-Token':token,'Content-Type':file.type||'audio/mpeg'},body:file});
+      if(!res.ok)throw new Error(res.status+' '+(await res.text()).slice(0,120));
+      li.textContent='완료: '+file.name;li.className='ok';
+    }catch(e){li.textContent='실패: '+file.name+' ('+e.message+')';li.className='err'}
+  }
+  loadTracks();
+}
+async function loadTracks(){
+  const token=tokenEl.value.trim();const ul=document.getElementById('tracks');ul.innerHTML='';
+  if(!token)return;
+  try{
+    const res=await fetch(WORKER+'/tracks',{headers:{'X-Auth-Token':token}});
+    if(!res.ok)throw new Error(res.status);
+    const tracks=await res.json();
+    if(!tracks.length){ul.innerHTML='<li class="muted">아직 곡이 없어요</li>';return}
+    for(const t of tracks){const li=document.createElement('li');li.textContent=(t.title||t.original_name||t.id)+' ';const b=document.createElement('button');b.textContent='삭제';b.onclick=async()=>{await fetch(WORKER+'/tracks?id='+encodeURIComponent(t.id),{method:'DELETE',headers:{'X-Auth-Token':token}});loadTracks()};li.appendChild(b);ul.appendChild(li)}
+  }catch(e){ul.innerHTML='<li class="err">목록을 못 불러왔어요. 토큰을 확인하세요.</li>'}
+}
+document.getElementById('refresh').onclick=loadTracks;
+loadTracks();
+</script>
+</body>
+</html>
